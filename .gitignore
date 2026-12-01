@@ -1,0 +1,21 @@
+# Segredos e variáveis locais
+.env
+*.env.local
+
+# Banco de dados e arquivos de dados locais
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Ambiente virtual e caches Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Logs
+logs/
+*.log
