@@ -2,12 +2,6 @@
 
 Bot e sistema de descoberta de ofertas em Python para publicação em múltiplos canais, focado em produtos úteis de **casa, cozinha, limpeza, organização, decoração e jardim** para o público adulto e mais velho.
 
-> **Arquitetura atual:**
-> - **Descoberta e avaliação desacopladas** da **publicação**.
-> - **Múltiplos canais independentes** via interface `PublishChannel`, com históricos e controle anti-duplicidade separados por canal no SQLite.
-> - **Telegram** ativo e funcionando; **WhatsApp (API Oficial Meta)** preparado na estrutura e mantido desativado até futura integração oficial.
-> - **Provedores de afiliados** (Shopee, Amazon e Mercado Livre) preparados e desativados até aprovação/credenciais.
-
 ---
 
 ## Estrutura do projeto
@@ -16,7 +10,7 @@ Bot e sistema de descoberta de ofertas em Python para publicação em múltiplos
 .
 ├── assets/
 │   └── produto_teste.png          # Imagem ilustrativa do produto de teste
-├── main.py                        # CLI principal (--test-mode, --discover, --panel)
+├── main.py                        # CLI principal (--test-mode, --discover, --panel, --oauth-server)
 ├── pyproject.toml
 ├── requirements.txt
 ├── .env.example                   # Modelo de variáveis de ambiente
@@ -30,32 +24,34 @@ Bot e sistema de descoberta de ofertas em Python para publicação em múltiplos
 │       ├── formatter.py           # Formatação legível em HTML
 │       ├── models.py              # Modelos de domínio, fila e resultado por canal
 │       ├── monitor.py             # Controlador de monitoramento em segundo plano
+│       ├── oauth_server.py        # Servidor HTTP isolado exclusivo para OAuth (Render)
+│       ├── oauth_store.py         # Persistência segura de tokens OAuth em SQLite
 │       ├── panel.py               # Painel de controle web local (HTTP padrão)
 │       ├── scoring.py             # Avaliação de ofertas e validação de descontos
 │       ├── service.py             # DiscoveryService e PublishingService desacoplados
 │       ├── storage.py             # SQLite (descobertos, histórico de preços e publicações por canal)
 │       ├── telegram_client.py     # Cliente Telegram com tratamento de erros
 │       ├── channels/
-│       │   ├── __init__.py
 │       │   ├── base.py            # Interface abstrata PublishChannel e ChannelStatus
 │       │   ├── telegram_channel.py# Adaptador do canal Telegram
 │       │   ├── whatsapp_channel.py# Estrutura futura WhatsApp (Meta Cloud API)
 │       │   └── registry.py        # Registro e ativação de canais via .env
 │       └── providers/
-│           ├── __init__.py
 │           ├── base.py            # Interfaces OfferProvider e AffiliateLinkBuilder
 │           ├── shopee.py          # Shopee Affiliate Open Platform (aguardando aprovação)
 │           ├── amazon.py          # Amazon Associados / PA-API 5.0 (desativado)
 │           ├── mercadolivre.py    # Mercado Livre API / Afiliados (desativado)
+│           ├── mercadolivre_oauth.py # Fluxo OAuth oficial do Mercado Livre (state + PKCE)
 │           ├── mock_provider.py   # Provedor fictício exclusivo para testes
 │           └── registry.py        # Registro e status dos provedores
 └── tests/
-    └── test_achadinhos.py         # Testes automatizados
+    ├── test_achadinhos.py         # Testes do bot, descoberta, canais e painel
+    └── test_mercadolivre_oauth.py # Testes do servidor OAuth, state, PKCE e persistência
 ```
 
 ---
 
-## Pré-requisitos e Instalação
+## Pré-requisitos e Instalação Local
 
 - **Python 3.11** ou superior.
 
@@ -67,30 +63,58 @@ pip install -r requirements.txt
 
 ---
 
-## Configuração do `.env`
+## Execução Local
 
-Consulte [.env.example](file:///c:/Users/gabzol/Documents/grupo/.env.example) para todas as variáveis:
-
-- **Canais de publicação:**
-  - `ACTIVE_CHANNELS=telegram` (lista separada por vírgula dos canais habilitados)
-  - `TELEGRAM_ENABLED=true`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`
-  - `WHATSAPP_ENABLED=false`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TARGET_ID`
-- **Operação:** `TEST_MODE=true`, `AUTO_PUBLISH_REAL_OFFERS=false`, `MONITOR_INTERVAL_SECONDS=300`, `PANEL_HOST=127.0.0.1`, `PANEL_PORT=8080`.
-- **Afiliados (opcionais):** Shopee, Amazon e Mercado Livre.
+- **Painel de Controle Web (apenas local em `127.0.0.1:8080`):**
+  ```powershell
+  python main.py --panel
+  ```
+- **Descoberta via terminal:**
+  ```powershell
+  python main.py --discover
+  ```
+- **Publicação de teste no Telegram:**
+  ```powershell
+  python main.py --test-mode
+  ```
+- **Testar servidor OAuth localmente (`http://127.0.0.1:8080`):**
+  ```powershell
+  python main.py --oauth-server
+  ```
+- **Executar todos os testes automatizados:**
+  ```powershell
+  python -m unittest discover -s tests -v
+  ```
 
 ---
 
-## Como usar
+## Hospedagem do Callback OAuth no Render (HTTPS)
 
-- **Painel de Controle Web:** `python main.py --panel` (acesse `http://127.0.0.1:8080`)
-- **Descoberta via terminal:** `python main.py --discover`
-- **Publicação de teste no Telegram:** `python main.py --test-mode` (ou `python main.py`)
-- **Testes automatizados:** `python -m unittest discover -s tests -v`
+O modo `--oauth-server` sobe **apenas** as rotas `/health`, `/oauth/mercadolivre/start` e `/oauth/mercadolivre/callback`. O painel administrativo (`--panel`) e suas rotas de controle **não** são expostos nesse servidor.
 
----
+### 1. Configuração do serviço no Render
 
-## Pendências de integrações externas
+- **Environment:** Python 3
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `python main.py --oauth-server`
+- **Health Check Path:** `/health`
 
-1. **Shopee (Afiliados):** Aguardando aprovação no programa de afiliados e geração de `SHOPEE_APP_ID` / `SHOPEE_APP_SECRET` na Shopee Affiliate Open Platform.
-2. **Amazon e Mercado Livre:** Dependem de aprovação/credenciais oficiais (`PA-API 5.0` e `OAuth Mercado Livre`).
-3. **WhatsApp (Meta Cloud API):** Estrutura pronta em `WhatsAppChannel` e `.env`; depende de conta WhatsApp Business aprovada na Meta, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` e implementação da chamada HTTP oficial em etapa futura.
+### 2. Variáveis de ambiente no Render
+
+Cadastre em *Environment Variables* (nunca envie o `.env` para o Git):
+
+- `PYTHON_VERSION=3.11.9`
+- `MELI_CLIENT_ID` — App ID do aplicativo no Mercado Livre Developers
+- `MELI_CLIENT_SECRET` — Secret Key do aplicativo
+- `MELI_REDIRECT_URI` — `https://<seu-servico>.onrender.com/oauth/mercadolivre/callback`
+- `MELI_USE_PKCE` — `true` se o PKCE estiver habilitado no aplicativo do Mercado Livre, ou `false` caso contrário
+- `DATABASE_PATH=/var/data/achadinhos.db` *(recomendado com Persistent Disk montado em `/var/data` para preservar `access_token` e `refresh_token` entre reinícios)*
+
+> **Observação:** No Render, as variáveis `PORT` e `RENDER` são fornecidas automaticamente; o servidor OAuth escuta em `0.0.0.0:$PORT` sem alterar a configuração local (`127.0.0.1:8080`).
+
+### 3. Fluxo de autorização no Mercado Livre
+
+1. No painel do Mercado Livre Developers, cadastre a URI de redirecionamento exatamente igual a `MELI_REDIRECT_URI`.
+2. Acesse `https://<seu-servico>.onrender.com/oauth/mercadolivre/start`.
+3. Autorize o aplicativo no Mercado Livre.
+4. O callback validará o `state` (uso único + expiração), trocará o `code` via `POST https://api.mercadolibre.com/oauth/token` (`application/x-www-form-urlencoded`, com `code_verifier` se PKCE estiver ativo) e salvará `access_token` e `refresh_token` no SQLite sem expor dados sensíveis na tela ou nos logs.

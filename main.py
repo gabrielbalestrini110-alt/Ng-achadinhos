@@ -16,8 +16,14 @@ if str(SRC_DIR) not in sys.path:
 from achadinhos.channels import ChannelRegistry
 from achadinhos.config import ConfigError, load_settings
 from achadinhos.monitor import MonitorController
+from achadinhos.oauth_server import OAuthCallbackServer
+from achadinhos.oauth_store import SQLiteOAuthTokenStore, is_ephemeral_render_path
 from achadinhos.panel import ControlPanelServer
 from achadinhos.providers import MockOfferProvider, ProviderRegistry
+from achadinhos.providers.mercadolivre_oauth import (
+    MercadoLivreOAuthClient,
+    OAuthStateStore,
+)
 from achadinhos.scoring import OfferEvaluator
 from achadinhos.service import DiscoveryService, OfferPublisherService, PublishingService
 from achadinhos.storage import ProductRepository
@@ -59,6 +65,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--panel",
         action="store_true",
         help="Inicia o painel de controle web local.",
+    )
+    group.add_argument(
+        "--oauth-server",
+        action="store_true",
+        help="Inicia exclusivamente o servidor de callback OAuth (ex.: Render).",
     )
     return parser
 
@@ -111,12 +122,40 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
 
     try:
-        settings = load_settings()
+        settings = load_settings(require_telegram=not args.oauth_server)
     except ConfigError as exc:
         print(f"Erro de configuração: {exc}", file=sys.stderr)
         return 1
 
     _configure_logging(settings.log_level)
+
+    if args.oauth_server:
+        logger = logging.getLogger("achadinhos.oauth")
+        if is_ephemeral_render_path(settings.database_path):
+            logger.warning(
+                "DATABASE_PATH (%s) parece relativo no Render; configure um Persistent Disk "
+                "(ex.: /var/data/achadinhos.db) para não perder os tokens OAuth ao reiniciar.",
+                settings.database_path,
+            )
+        token_store = SQLiteOAuthTokenStore(settings.database_path)
+        oauth_client = MercadoLivreOAuthClient(
+            client_id=settings.meli_client_id,
+            client_secret=settings.meli_client_secret,
+            redirect_uri=settings.meli_redirect_uri,
+            token_store=token_store,
+            use_pkce=settings.meli_use_pkce,
+        )
+        state_store = OAuthStateStore(ttl_seconds=600)
+        server = OAuthCallbackServer(
+            host=settings.oauth_host,
+            port=settings.oauth_port,
+            oauth_client=oauth_client,
+            state_store=state_store,
+        )
+        print(f"Servidor OAuth iniciado em http://{settings.oauth_host}:{settings.oauth_port}")
+        server.serve_forever()
+        return 0
+
     repository = ProductRepository(settings.database_path)
     provider_registry = ProviderRegistry.from_settings(settings)
     channel_registry = ChannelRegistry.from_settings(settings)
